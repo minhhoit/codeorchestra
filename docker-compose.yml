@@ -1,0 +1,171 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: codeorchestra-postgres
+    environment:
+      POSTGRES_DB: codeorchestra
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - codeorchestra-network
+
+  # MongoDB Database
+  mongodb:
+    image: mongo:6
+    container_name: codeorchestra-mongodb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mongo
+      MONGO_INITDB_ROOT_PASSWORD: mongo
+      MONGO_INITDB_DATABASE: codeorchestra
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - codeorchestra-network
+
+  # Temporal Server
+  temporal:
+    image: temporalio/auto-setup:latest
+    container_name: codeorchestra-temporal
+    environment:
+      - DB=postgresql
+      - DB_PORT=5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PWD=postgres
+      - POSTGRES_SEEDS=postgres
+    ports:
+      - "7233:7233"
+    depends_on:
+      - postgres
+    networks:
+      - codeorchestra-network
+
+  # Temporal UI
+  temporal-ui:
+    image: temporalio/ui:latest
+    container_name: codeorchestra-temporal-ui
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+    ports:
+      - "8080:8080"
+    depends_on:
+      - temporal
+    networks:
+      - codeorchestra-network
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: ./backend/services/api-gateway
+      dockerfile: Dockerfile
+    container_name: codeorchestra-api-gateway
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - USER_SERVICE_URL=http://user-service:3001
+      - WORKFLOW_SERVICE_URL=http://workflow-service:3002
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - mongodb
+      - temporal
+    networks:
+      - codeorchestra-network
+    volumes:
+      - ./backend/services/api-gateway:/app
+      - /app/node_modules
+
+  # User Service
+  user-service:
+    build:
+      context: ./backend/services/user-service
+      dockerfile: Dockerfile
+    container_name: codeorchestra-user-service
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/codeorchestra
+    ports:
+      - "3001:3001"
+    depends_on:
+      - postgres
+    networks:
+      - codeorchestra-network
+    volumes:
+      - ./backend/services/user-service:/app
+      - /app/node_modules
+
+  # Workflow Service
+  workflow-service:
+    build:
+      context: ./backend/services/workflow-service
+      dockerfile: Dockerfile
+    container_name: codeorchestra-workflow-service
+    environment:
+      - NODE_ENV=development
+      - PORT=3002
+      - TEMPORAL_ADDRESS=temporal:7233
+      - MONGODB_URI=mongodb://mongo:mongo@mongodb:27017/codeorchestra?authSource=admin
+    ports:
+      - "3002:3002"
+    depends_on:
+      - mongodb
+      - temporal
+    networks:
+      - codeorchestra-network
+    volumes:
+      - ./backend/services/workflow-service:/app
+      - /app/node_modules
+
+  # AI Agents (Python FastAPI)
+  ai-agents:
+    build:
+      context: ./ai-agents
+      dockerfile: Dockerfile
+    container_name: codeorchestra-ai-agents
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - PORT=8000
+    ports:
+      - "8000:8000"
+    networks:
+      - codeorchestra-network
+    volumes:
+      - ./ai-agents:/app
+
+  # Frontend (NextJS)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: codeorchestra-frontend
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:3000
+      - NEXT_PUBLIC_WS_URL=ws://localhost:3000
+    ports:
+      - "3001:3000"
+    depends_on:
+      - api-gateway
+    networks:
+      - codeorchestra-network
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+
+volumes:
+  postgres_data:
+  mongodb_data:
+
+networks:
+  codeorchestra-network:
+    driver: bridge

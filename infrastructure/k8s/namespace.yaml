@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: codeorchestra
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: codeorchestra
+data:
+  NODE_ENV: "production"
+  TEMPORAL_ADDRESS: "temporal:7233"
+  DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/codeorchestra"
+  MONGODB_URI: "mongodb://mongo:mongo@mongodb:27017/codeorchestra?authSource=admin"

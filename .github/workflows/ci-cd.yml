@@ -1,0 +1,170 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+env:
+  GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  GCP_REGION: us-central1
+  GKE_CLUSTER: codeorchestra-cluster
+
+jobs:
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+    
+    - name: Install dependencies
+      working-directory: ./frontend
+      run: npm ci
+    
+    - name: Run linter
+      working-directory: ./frontend
+      run: npm run lint
+    
+    - name: Run tests
+      working-directory: ./frontend
+      run: npm test -- --coverage
+    
+    - name: Build
+      working-directory: ./frontend
+      run: npm run build
+
+  test-backend:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [api-gateway, user-service, workflow-service]
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+        cache: 'npm'
+        cache-dependency-path: backend/services/${{ matrix.service }}/package-lock.json
+    
+    - name: Install dependencies
+      working-directory: ./backend/services/${{ matrix.service }}
+      run: npm ci
+    
+    - name: Run linter
+      working-directory: ./backend/services/${{ matrix.service }}
+      run: npm run lint
+    
+    - name: Run tests
+      working-directory: ./backend/services/${{ matrix.service }}
+      run: npm test -- --coverage
+    
+    - name: Build
+      working-directory: ./backend/services/${{ matrix.service }}
+      run: npm run build
+
+  test-ai-agents:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      working-directory: ./ai-agents
+      run: |
+        pip install -r requirements.txt
+        pip install -r requirements-dev.txt
+    
+    - name: Run linter
+      working-directory: ./ai-agents
+      run: |
+        black --check src/
+        flake8 src/
+    
+    - name: Run tests
+      working-directory: ./ai-agents
+      run: pytest --cov=src --cov-report=xml
+
+  sonarqube:
+    runs-on: ubuntu-latest
+    needs: [test-frontend, test-backend, test-ai-agents]
+    if: github.event_name == 'push'
+    steps:
+    - uses: actions/checkout@v3
+      with:
+        fetch-depth: 0
+    
+    - name: SonarQube Scan
+      uses: sonarsource/sonarqube-scan-action@master
+      env:
+        SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+  build-and-push:
+    runs-on: ubuntu-latest
+    needs: [test-frontend, test-backend, test-ai-agents]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        component:
+          - { name: frontend, context: ./frontend }
+          - { name: api-gateway, context: ./backend/services/api-gateway }
+          - { name: user-service, context: ./backend/services/user-service }
+          - { name: workflow-service, context: ./backend/services/workflow-service }
+          - { name: ai-agents, context: ./ai-agents }
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Cloud SDK
+      uses: google-github-actions/setup-gcloud@v1
+      with:
+        service_account_key: ${{ secrets.GCP_SA_KEY }}
+        project_id: ${{ secrets.GCP_PROJECT_ID }}
+    
+    - name: Configure Docker
+      run: gcloud auth configure-docker gcr.io
+    
+    - name: Build and Push Docker image
+      working-directory: ${{ matrix.component.context }}
+      run: |
+        docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ matrix.component.name }}:${{ github.sha }} .
+        docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ matrix.component.name }}:${{ github.sha }}
+        docker tag gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ matrix.component.name }}:${{ github.sha }} gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ matrix.component.name }}:latest
+        docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ matrix.component.name }}:latest
+
+  deploy-to-gke:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Cloud SDK
+      uses: google-github-actions/setup-gcloud@v1
+      with:
+        service_account_key: ${{ secrets.GCP_SA_KEY }}
+        project_id: ${{ secrets.GCP_PROJECT_ID }}
+    
+    - name: Get GKE credentials
+      run: |
+        gcloud container clusters get-credentials ${{ env.GKE_CLUSTER }} --region ${{ env.GCP_REGION }}
+    
+    - name: Deploy to GKE
+      run: |
+        kubectl apply -f infrastructure/k8s/namespace.yaml
+        kubectl apply -f infrastructure/k8s/
+        kubectl rollout status deployment/api-gateway -n codeorchestra
+        kubectl rollout status deployment/frontend -n codeorchestra
