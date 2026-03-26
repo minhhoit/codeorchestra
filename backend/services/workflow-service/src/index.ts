@@ -171,6 +171,7 @@ async function initialize(): Promise<void> {
 }
 
 // Error handling
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
   console.error(err.stack)
   res.status(500).json({ error: 'Internal server error' })

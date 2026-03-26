@@ -47,8 +47,8 @@ router.post('/register', async (req: Request, res: Response) => {
     })
 
     const token = generateToken(user.id)
-    const userResponse = user.toJSON()
-    delete (userResponse as Record<string, unknown>).passwordHash
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash: _, ...userResponse } = user.toJSON()
 
     res.status(201).json({ user: userResponse, token })
   } catch (error: unknown) {
@@ -80,8 +80,8 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const token = generateToken(user.id)
-    const userResponse = user.toJSON()
-    delete (userResponse as Record<string, unknown>).passwordHash
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash: _ph, ...userResponse } = user.toJSON()
 
     res.json({ user: userResponse, token })
   } catch (error) {
@@ -135,8 +135,8 @@ router.post('/', async (req: Request, res: Response) => {
       lastName,
     })
 
-    const userResponse = user.toJSON()
-    delete (userResponse as Record<string, unknown>).passwordHash
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash: _pw, ...userResponse } = user.toJSON()
 
     res.status(201).json(userResponse)
   } catch (error) {
@@ -159,8 +159,8 @@ router.put('/:id', authenticateToken, async (req: AuthRequest, res: Response) =>
 
     await user.update(value)
 
-    const userResponse = user.toJSON()
-    delete (userResponse as Record<string, unknown>).passwordHash
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash: _hash, ...userResponse } = user.toJSON()
 
     res.json(userResponse)
   } catch (error) {
