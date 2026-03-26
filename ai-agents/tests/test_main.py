@@ -44,3 +44,23 @@ def test_analyze_endpoint():
     assert response.status_code == 200
     assert "result" in response.json()
     assert "analysis_type" in response.json()
+
+
+def test_code_review_endpoint():
+    """Test code review endpoint"""
+    payload = {
+        "code": "def hello():\n    print('hello')",
+        "language": "python",
+    }
+    response = client.post("/api/code-review", json=payload)
+    assert response.status_code == 200
+    assert "review" in response.json()
+    assert "language" in response.json()
+    assert response.json()["language"] == "python"
+
+
+def test_code_review_validation():
+    """Test code review endpoint validation"""
+    # Missing required fields
+    response = client.post("/api/code-review", json={})
+    assert response.status_code == 422
