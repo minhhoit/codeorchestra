@@ -1,4 +1,4 @@
-import express, { Application, Request, Response } from 'express'
+import express, { Application, Request, Response, NextFunction } from 'express'
 import dotenv from 'dotenv'
 import { sequelize } from './config/database'
 import userRoutes from './routes/userRoutes'
@@ -21,28 +21,32 @@ app.get('/health', (req: Request, res: Response) => {
 app.use('/api/users', userRoutes)
 
 // Database connection
-sequelize
-  .authenticate()
-  .then(() => {
-    console.log('PostgreSQL connected successfully')
-    return sequelize.sync()
-  })
-  .then(() => {
-    console.log('Database synchronized')
-  })
-  .catch((error) => {
-    console.error('Unable to connect to the database:', error)
-  })
+if (process.env.NODE_ENV !== 'test') {
+  sequelize
+    .authenticate()
+    .then(() => {
+      console.log('PostgreSQL connected successfully')
+      return sequelize.sync()
+    })
+    .then(() => {
+      console.log('Database synchronized')
+    })
+    .catch((error) => {
+      console.error('Unable to connect to the database:', error)
+    })
+}
 
 // Error handling
-app.use((err: Error, req: Request, res: Response, next: any) => {
+app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
   console.error(err.stack)
   res.status(500).json({ error: 'Internal server error' })
 })
 
 // Start server
-app.listen(PORT, () => {
-  console.log(`User Service running on port ${PORT}`)
-})
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`User Service running on port ${PORT}`)
+  })
+}
 
 export { app }

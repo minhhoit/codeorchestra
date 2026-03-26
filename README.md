@@ -114,7 +114,7 @@ docker-compose up -d
 ```
 
 4. Access the services:
-- Frontend: http://localhost:3001
+- Frontend: http://localhost:3003
 - API Gateway: http://localhost:3000
 - User Service: http://localhost:3001
 - Workflow Service: http://localhost:3002

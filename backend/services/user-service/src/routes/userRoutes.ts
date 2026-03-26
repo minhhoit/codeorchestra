@@ -1,9 +1,93 @@
 import { Router, Request, Response } from 'express'
 import { User } from '../models/User'
 import bcrypt from 'bcrypt'
-import jwt from 'jsonwebtoken'
+import Joi from 'joi'
+import { authenticateToken, generateToken, AuthRequest } from '../middleware/auth'
 
 const router = Router()
+
+// Validation schemas
+const registerSchema = Joi.object({
+  email: Joi.string().email().required(),
+  username: Joi.string().min(3).max(30).required(),
+  password: Joi.string().min(6).required(),
+  firstName: Joi.string().max(50).optional(),
+  lastName: Joi.string().max(50).optional(),
+})
+
+const loginSchema = Joi.object({
+  email: Joi.string().email().required(),
+  password: Joi.string().required(),
+})
+
+const updateSchema = Joi.object({
+  email: Joi.string().email().optional(),
+  username: Joi.string().min(3).max(30).optional(),
+  firstName: Joi.string().max(50).optional(),
+  lastName: Joi.string().max(50).optional(),
+})
+
+// Register new user
+router.post('/register', async (req: Request, res: Response) => {
+  try {
+    const { error, value } = registerSchema.validate(req.body)
+    if (error) {
+      return res.status(400).json({ error: error.details[0].message })
+    }
+
+    const { email, username, password, firstName, lastName } = value
+    const passwordHash = await bcrypt.hash(password, 10)
+
+    const user = await User.create({
+      email,
+      username,
+      passwordHash,
+      firstName,
+      lastName,
+    })
+
+    const token = generateToken(user.id)
+    const userResponse = user.toJSON()
+    delete (userResponse as Record<string, unknown>).passwordHash
+
+    res.status(201).json({ user: userResponse, token })
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === 'SequelizeUniqueConstraintError') {
+      return res.status(409).json({ error: 'Email or username already exists' })
+    }
+    res.status(400).json({ error: 'Failed to create user' })
+  }
+})
+
+// Login
+router.post('/login', async (req: Request, res: Response) => {
+  try {
+    const { error, value } = loginSchema.validate(req.body)
+    if (error) {
+      return res.status(400).json({ error: error.details[0].message })
+    }
+
+    const { email, password } = value
+    const user = await User.findOne({ where: { email } })
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid email or password' })
+    }
+
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash)
+    if (!isPasswordValid) {
+      return res.status(401).json({ error: 'Invalid email or password' })
+    }
+
+    const token = generateToken(user.id)
+    const userResponse = user.toJSON()
+    delete (userResponse as Record<string, unknown>).passwordHash
+
+    res.json({ user: userResponse, token })
+  } catch (error) {
+    res.status(500).json({ error: 'Login failed' })
+  }
+})
 
 // Get all users
 router.get('/', async (req: Request, res: Response) => {
@@ -32,12 +116,17 @@ router.get('/:id', async (req: Request, res: Response) => {
   }
 })
 
-// Create user
+// Create user (backward compatible)
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const { email, username, password, firstName, lastName } = req.body
+    const { error, value } = registerSchema.validate(req.body)
+    if (error) {
+      return res.status(400).json({ error: error.details[0].message })
+    }
+
+    const { email, username, password, firstName, lastName } = value
     const passwordHash = await bcrypt.hash(password, 10)
-    
+
     const user = await User.create({
       email,
       username,
@@ -47,7 +136,7 @@ router.post('/', async (req: Request, res: Response) => {
     })
 
     const userResponse = user.toJSON()
-    delete (userResponse as any).passwordHash
+    delete (userResponse as Record<string, unknown>).passwordHash
 
     res.status(201).json(userResponse)
   } catch (error) {
@@ -55,19 +144,23 @@ router.post('/', async (req: Request, res: Response) => {
   }
 })
 
-// Update user
-router.put('/:id', async (req: Request, res: Response) => {
+// Update user (requires authentication)
+router.put('/:id', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
+    const { error, value } = updateSchema.validate(req.body)
+    if (error) {
+      return res.status(400).json({ error: error.details[0].message })
+    }
+
     const user = await User.findByPk(req.params.id)
     if (!user) {
       return res.status(404).json({ error: 'User not found' })
     }
 
-    const { email, username, firstName, lastName } = req.body
-    await user.update({ email, username, firstName, lastName })
+    await user.update(value)
 
     const userResponse = user.toJSON()
-    delete (userResponse as any).passwordHash
+    delete (userResponse as Record<string, unknown>).passwordHash
 
     res.json(userResponse)
   } catch (error) {
@@ -75,8 +168,8 @@ router.put('/:id', async (req: Request, res: Response) => {
   }
 })
 
-// Delete user
-router.delete('/:id', async (req: Request, res: Response) => {
+// Delete user (requires authentication)
+router.delete('/:id', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const user = await User.findByPk(req.params.id)
     if (!user) {
